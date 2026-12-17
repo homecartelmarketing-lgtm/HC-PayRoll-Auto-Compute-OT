@@ -7,13 +7,33 @@ import {
 } from "@/lib/db/store";
 import {
   fetchZohoFormsRecords,
-  normalizeIncomingRecord,
+  fetchZohoSheetRecords,
+  normalizeIncomingRecords,
   refreshZohoAccessToken,
 } from "@/lib/zoho";
 import type { SyncRun } from "@/lib/types";
 
+export async function getValidZohoAccessToken() {
+  const db = await readDb();
+  let accessToken = db.zoho.accessToken;
+  const isExpired =
+    !accessToken ||
+    !db.zoho.accessTokenExpiresAt ||
+    new Date(db.zoho.accessTokenExpiresAt).getTime() <= Date.now();
+
+  if (isExpired) {
+    const refreshed = await refreshZohoAccessToken(db.zoho);
+    accessToken = refreshed.accessToken;
+    db.zoho.accessToken = refreshed.accessToken;
+    db.zoho.accessTokenExpiresAt = refreshed.expiresAt;
+    await writeDb(db);
+  }
+  return { db, accessToken };
+}
+
 export async function runZohoSync(actor: { userId: string | null; userName: string }) {
   const db = await readDb();
+  const provider = db.zoho.provider || "ZOHO_SHEET";
   const run: SyncRun = {
     id: crypto.randomUUID(),
     source: "ZOHO_API",
@@ -40,32 +60,42 @@ export async function runZohoSync(actor: { userId: string | null; userName: stri
       db.zoho.accessTokenExpiresAt = refreshed.expiresAt;
     }
 
-    const records = await fetchZohoFormsRecords({ zoho: db.zoho, accessToken });
+    const records =
+      provider === "ZOHO_SHEET"
+        ? await fetchZohoSheetRecords({ zoho: db.zoho, accessToken })
+        : await fetchZohoFormsRecords({ zoho: db.zoho, accessToken });
+
     run.recordsFetched = records.length;
 
     const existingExternal = new Set(db.rawPunches.map((p) => p.externalId));
     for (const record of records) {
-      const normalized = normalizeIncomingRecord({
+      const normalizedList = normalizeIncomingRecords({
         record,
         mapping: db.zoho.fieldMapping,
         matchKey: db.zoho.matchKey,
         employees: db.employees,
         source: "ZOHO_API",
       });
-      if (!normalized || existingExternal.has(normalized.externalId)) {
+      if (normalizedList.length === 0) {
         run.recordsSkipped++;
         continue;
       }
-      db.rawPunches.push(normalized);
-      existingExternal.add(normalized.externalId);
-      run.recordsInserted++;
+      for (const normalized of normalizedList) {
+        if (existingExternal.has(normalized.externalId)) {
+          run.recordsSkipped++;
+          continue;
+        }
+        db.rawPunches.push(normalized);
+        existingExternal.add(normalized.externalId);
+        run.recordsInserted++;
+      }
     }
 
     recomputeAllOpenCutoffs(db);
     run.status = "SUCCESS";
     run.finishedAt = new Date().toISOString();
     db.zoho.lastSyncAt = run.finishedAt;
-    db.zoho.lastSyncStatus = `SUCCESS (+${run.recordsInserted} new)`;
+    db.zoho.lastSyncStatus = `${provider} SUCCESS (+${run.recordsInserted} new)`;
     db.syncRuns.unshift(run);
 
     appendAuditLog(db, {
@@ -75,6 +105,7 @@ export async function runZohoSync(actor: { userId: string | null; userName: stri
       entityType: "SYNC_RUN",
       entityId: run.id,
       details: {
+        provider,
         fetched: run.recordsFetched,
         inserted: run.recordsInserted,
         skipped: run.recordsSkipped,

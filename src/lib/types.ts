@@ -32,6 +32,7 @@ export type ExceptionType =
   | "SITE_FLAG"
   | "UNEXCUSED_ABSENCE";
 export type ZohoMatchKey = "EMPLOYEE_CODE" | "EMAIL" | "FULL_NAME";
+export type ZohoProvider = "ZOHO_SHEET" | "ZOHO_FORMS";
 
 export interface CompanyPolicy {
   id: number;
@@ -114,10 +115,13 @@ export interface DayTypeRateSet {
 
 export interface ZohoFieldMapping {
   employeeField: string;
+  employeeLastNameField?: string;
   punchTypeField: string;
   timestampField: string;
   dateField: string;
   timeField: string;
+  timeInField?: string;
+  timeOutField?: string;
   siteModeField: string;
   remarksField: string;
   inValues: string[];
@@ -127,10 +131,13 @@ export interface ZohoFieldMapping {
 
 export interface ZohoIntegration {
   id: number;
+  provider?: ZohoProvider;
   dc: string; // com, eu, in, com.au
   orgName: string;
   formLinkName: string;
   reportLinkName: string;
+  sheetResourceId?: string;
+  worksheetName?: string;
   clientId: string;
   clientSecret: string;
   refreshToken: string;

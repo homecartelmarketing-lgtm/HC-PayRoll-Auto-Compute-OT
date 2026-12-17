@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import { createInitialSeedState } from "@/lib/db/seed-data";
 import { buildDailyAttendanceForCutoff, computeCutoffPayroll } from "@/lib/payroll-engine";
 import { generateCutoffExcelBuffer } from "@/lib/export-excel";
-import { normalizeIncomingRecord, parseCsvText } from "@/lib/zoho";
+import {
+  buildZohoAuthUrl,
+  extractSheetResourceId,
+  normalizeIncomingRecord,
+  normalizeIncomingRecords,
+  parseCsvText,
+  parseTimeOnly,
+} from "@/lib/zoho";
 import type { Employee, EmployeeSalaryRate, RawPunch } from "@/lib/types";
 
 function makeTestFixture() {
@@ -146,6 +153,49 @@ describe("Zoho Field Mapper, CSV Parser & ExcelJS Exporter", () => {
       source: "CSV",
     });
     expect(p3?.employeeId).toBe(employees[1].id);
+  });
+
+  it("builds Zoho Sheet OAuth URL, extracts resource ID from URL, parses dot-time, and expands combined rows", () => {
+    const { base, employees } = makeTestFixture();
+    const url = buildZohoAuthUrl(
+      { ...base.zoho, provider: "ZOHO_SHEET", clientId: "1000.TEST" },
+      "https://example.com/api/zoho/callback",
+      "st1"
+    );
+    expect(url).toContain("scope=ZohoSheet.dataAPI.READ");
+    expect(
+      extractSheetResourceId("https://sheet.zoho.com/sheet/open/abc123XYZ_99?foo=bar")
+    ).toBe("abc123XYZ_99");
+    expect(parseTimeOnly("10.00 AM")).toBe("10:00");
+    expect(parseTimeOnly("07.30 PM")).toBe("19:30");
+
+    // Combined First+Last Name + same-row Time_In/Time_Out
+    const combined = normalizeIncomingRecords({
+      record: {
+        First_Name: "Test",
+        Last_Name: "Installer",
+        Date: "2026-12-18",
+        Time_In: "08.00 AM",
+        Time_Out: "07.00 PM",
+        Work_Location: "OUT SA SITE",
+      },
+      mapping: {
+        ...base.zoho.fieldMapping,
+        employeeField: "First_Name",
+        employeeLastNameField: "Last_Name",
+        timeInField: "Time_In",
+        timeOutField: "Time_Out",
+      },
+      matchKey: "FULL_NAME",
+      employees,
+      source: "ZOHO_API",
+    });
+    expect(combined).toHaveLength(2);
+    expect(combined[0].employeeId).toBe(employees[0].id);
+    expect(combined[0].punchType).toBe("IN");
+    expect(combined[0].punchTime).toBe("08:00");
+    expect(combined[1].punchType).toBe("OUT");
+    expect(combined[1].punchTime).toBe("19:00");
   });
 
   it("generates a valid multi-tab Excel (.xlsx) workbook for cutoff 1-15", async () => {

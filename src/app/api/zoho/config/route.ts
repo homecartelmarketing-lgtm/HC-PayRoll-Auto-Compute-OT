@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-helpers";
 import { appendAuditLog, readDb, writeDb } from "@/lib/db/store";
-import type { ZohoFieldMapping, ZohoMatchKey } from "@/lib/types";
+import { extractSheetResourceId } from "@/lib/zoho";
+import type { ZohoFieldMapping, ZohoMatchKey, ZohoProvider } from "@/lib/types";
 
 export async function GET() {
   try {
@@ -12,6 +13,9 @@ export async function GET() {
     return NextResponse.json({
       zoho: {
         ...db.zoho,
+        provider: db.zoho.provider || "ZOHO_SHEET",
+        sheetResourceId: db.zoho.sheetResourceId || "",
+        worksheetName: db.zoho.worksheetName || "Sheet1",
         clientSecret: db.zoho.clientSecret ? "••••••••" : "",
         refreshToken: db.zoho.refreshToken ? "CONNECTED" : "",
         accessToken: db.zoho.accessToken ? "ACTIVE" : "",
@@ -30,10 +34,13 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await requireAuth();
     const body = (await req.json()) as {
+      provider?: ZohoProvider;
       dc?: string;
       orgName?: string;
       formLinkName?: string;
       reportLinkName?: string;
+      sheetResourceId?: string;
+      worksheetName?: string;
       clientId?: string;
       clientSecret?: string;
       webhookSecret?: string;
@@ -42,10 +49,17 @@ export async function PATCH(req: NextRequest) {
     };
 
     const db = await readDb();
+    if (body.provider === "ZOHO_SHEET" || body.provider === "ZOHO_FORMS") {
+      db.zoho.provider = body.provider;
+    }
     if (body.dc !== undefined) db.zoho.dc = body.dc.trim() || "com";
     if (body.orgName !== undefined) db.zoho.orgName = body.orgName.trim();
     if (body.formLinkName !== undefined) db.zoho.formLinkName = body.formLinkName.trim();
     if (body.reportLinkName !== undefined) db.zoho.reportLinkName = body.reportLinkName.trim();
+    if (body.sheetResourceId !== undefined) {
+      db.zoho.sheetResourceId = extractSheetResourceId(body.sheetResourceId);
+    }
+    if (body.worksheetName !== undefined) db.zoho.worksheetName = body.worksheetName.trim();
     if (body.clientId !== undefined) db.zoho.clientId = body.clientId.trim();
     if (body.clientSecret !== undefined && body.clientSecret !== "••••••••") {
       db.zoho.clientSecret = body.clientSecret.trim();
@@ -64,8 +78,9 @@ export async function PATCH(req: NextRequest) {
       entityType: "ZOHO_INTEGRATION",
       entityId: "1",
       details: {
-        orgName: db.zoho.orgName,
-        reportLinkName: db.zoho.reportLinkName,
+        provider: db.zoho.provider,
+        sheetResourceId: db.zoho.sheetResourceId,
+        worksheetName: db.zoho.worksheetName,
         matchKey: db.zoho.matchKey,
       },
     });

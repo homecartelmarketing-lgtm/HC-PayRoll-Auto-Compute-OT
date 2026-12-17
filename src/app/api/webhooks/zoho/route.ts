@@ -6,7 +6,7 @@ import {
   recomputeAllOpenCutoffs,
   writeDb,
 } from "@/lib/db/store";
-import { normalizeIncomingRecord } from "@/lib/zoho";
+import { normalizeIncomingRecords } from "@/lib/zoho";
 
 export async function POST(req: NextRequest) {
   try {
@@ -45,20 +45,26 @@ export async function POST(req: NextRequest) {
     let skipped = 0;
 
     for (const rec of records) {
-      const normalized = normalizeIncomingRecord({
+      const normalizedList = normalizeIncomingRecords({
         record: rec,
         mapping: db.zoho.fieldMapping,
         matchKey: db.zoho.matchKey,
         employees: db.employees,
         source: "WEBHOOK",
       });
-      if (!normalized || existingExternal.has(normalized.externalId)) {
+      if (normalizedList.length === 0) {
         skipped++;
         continue;
       }
-      db.rawPunches.push(normalized);
-      existingExternal.add(normalized.externalId);
-      inserted++;
+      for (const normalized of normalizedList) {
+        if (existingExternal.has(normalized.externalId)) {
+          skipped++;
+          continue;
+        }
+        db.rawPunches.push(normalized);
+        existingExternal.add(normalized.externalId);
+        inserted++;
+      }
     }
 
     if (inserted > 0) {

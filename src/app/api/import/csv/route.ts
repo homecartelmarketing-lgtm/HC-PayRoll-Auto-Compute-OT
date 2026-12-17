@@ -8,7 +8,7 @@ import {
   recomputeAllOpenCutoffs,
   writeDb,
 } from "@/lib/db/store";
-import { normalizeIncomingRecord, parseCsvText } from "@/lib/zoho";
+import { normalizeIncomingRecords, parseCsvText } from "@/lib/zoho";
 import type { SyncRun, ZohoFieldMapping } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
@@ -46,21 +46,27 @@ export async function POST(req: NextRequest) {
     let unmatchedCount = 0;
 
     for (const row of rows) {
-      const normalized = normalizeIncomingRecord({
+      const normalizedList = normalizeIncomingRecords({
         record: row,
         mapping,
         matchKey: db.zoho.matchKey,
         employees: db.employees,
         source: "CSV",
       });
-      if (!normalized || existingExternal.has(normalized.externalId)) {
+      if (normalizedList.length === 0) {
         run.recordsSkipped++;
         continue;
       }
-      if (!normalized.employeeId) unmatchedCount++;
-      db.rawPunches.push(normalized);
-      existingExternal.add(normalized.externalId);
-      run.recordsInserted++;
+      for (const normalized of normalizedList) {
+        if (existingExternal.has(normalized.externalId)) {
+          run.recordsSkipped++;
+          continue;
+        }
+        if (!normalized.employeeId) unmatchedCount++;
+        db.rawPunches.push(normalized);
+        existingExternal.add(normalized.externalId);
+        run.recordsInserted++;
+      }
     }
 
     recomputeAllOpenCutoffs(db);

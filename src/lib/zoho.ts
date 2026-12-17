@@ -20,7 +20,7 @@ function normalizeStr(v: unknown): string {
 }
 
 /**
- * Matches an incoming Zoho Forms employee identifier against the Employee Masterlist
+ * Matches an incoming Zoho employee identifier against the Employee Masterlist
  * using the configured matchKey (EMPLOYEE_CODE | EMAIL | FULL_NAME) with smart fallback.
  */
 export function matchEmployeeFromZoho(
@@ -42,16 +42,19 @@ export function matchEmployeeFromZoho(
       (e) => normalizeStr(e.fullName) === q || (e.alias && normalizeStr(e.alias) === q)
     );
     if (exact) return exact;
-    // Also match "Last, First" vs "First Last" token set
     const qSorted = q.replace(/,/g, " ").split(/\s+/).filter(Boolean).sort().join(" ");
     const tokenHit = employees.find((e) => {
-      const nSorted = normalizeStr(e.fullName).replace(/,/g, " ").split(/\s+/).filter(Boolean).sort().join(" ");
+      const nSorted = normalizeStr(e.fullName)
+        .replace(/,/g, " ")
+        .split(/\s+/)
+        .filter(Boolean)
+        .sort()
+        .join(" ");
       return nSorted === qSorted;
     });
     if (tokenHit) return tokenHit;
   }
 
-  // Fallback across all keys if primary key didn't hit
   return (
     employees.find(
       (e) =>
@@ -63,7 +66,8 @@ export function matchEmployeeFromZoho(
 }
 
 /**
- * Parses flexible date/time formats from Zoho Forms (ISO, "MM/DD/YYYY HH:mm:ss", "DD-MMM-YYYY hh:mm AM", etc.)
+ * Parses flexible date/time formats from Zoho Forms & Zoho Sheet
+ * (ISO, "MM/DD/YYYY HH:mm:ss", "DD-MMM-YYYY hh:mm AM", "10.00 AM", etc.)
  * into Manila (UTC+8) YYYY-MM-DD and HH:mm.
  */
 export function parseZohoDateTime(raw: {
@@ -71,7 +75,6 @@ export function parseZohoDateTime(raw: {
   date?: unknown;
   time?: unknown;
 }): { punchDate: string; punchTime: string; punchTimestamp: string } | null {
-  // Case 1: Explicit date + time fields
   const dStr = String(raw.date ?? "").trim();
   const tStr = String(raw.time ?? "").trim();
   if (dStr && tStr) {
@@ -86,18 +89,22 @@ export function parseZohoDateTime(raw: {
     }
   }
 
-  // Case 2: Single combined timestamp
   const tsStr = String(raw.timestamp ?? "").trim();
   if (!tsStr) return null;
 
-  // ISO with explicit timezone or Z
+  // Handle Zoho "DD-MMM-YYYY HH:mm:ss" or ISO timestamps
   const parsed = new Date(tsStr);
   if (!Number.isNaN(parsed.getTime())) {
-    // Convert to Asia/Manila (UTC+8)
-    const manilaMs = parsed.getTime() + 8 * 3600 * 1000;
-    const m = new Date(manilaMs);
-    const punchDate = m.toISOString().slice(0, 10);
-    const punchTime = m.toISOString().slice(11, 16);
+    const hasExplicitTz = /Z$|[+-]\d{2}:?\d{2}$/.test(tsStr);
+    const dObj = hasExplicitTz ? new Date(parsed.getTime() + 8 * 3600 * 1000) : parsed;
+    const punchDate = hasExplicitTz
+      ? dObj.toISOString().slice(0, 10)
+      : `${dObj.getFullYear()}-${String(dObj.getMonth() + 1).padStart(2, "0")}-${String(
+          dObj.getDate()
+        ).padStart(2, "0")}`;
+    const punchTime = hasExplicitTz
+      ? dObj.toISOString().slice(11, 16)
+      : `${String(dObj.getHours()).padStart(2, "0")}:${String(dObj.getMinutes()).padStart(2, "0")}`;
     return {
       punchDate,
       punchTime,
@@ -105,7 +112,6 @@ export function parseZohoDateTime(raw: {
     };
   }
 
-  // Fallback split on space
   const parts = tsStr.split(/\s+/);
   if (parts.length >= 2) {
     const dateIso = parseDateOnly(parts[0]);
@@ -122,7 +128,7 @@ export function parseZohoDateTime(raw: {
   return null;
 }
 
-function parseDateOnly(s: string): string | null {
+export function parseDateOnly(s: string): string | null {
   const trimmed = s.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   const slash = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -132,13 +138,16 @@ function parseDateOnly(s: string): string | null {
   }
   const dt = new Date(trimmed);
   if (!Number.isNaN(dt.getTime())) {
-    return dt.toISOString().slice(0, 10);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+      dt.getDate()
+    ).padStart(2, "0")}`;
   }
   return null;
 }
 
-function parseTimeOnly(s: string): string | null {
-  const trimmed = s.trim().toUpperCase();
+export function parseTimeOnly(s: string): string | null {
+  // Normalize Zoho dot-separated time like "10.00 AM" -> "10:00 AM"
+  const trimmed = s.trim().toUpperCase().replace(/^(\d{1,2})\.(\d{2})/, "$1:$2");
   const m24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (m24) {
     return `${m24[1].padStart(2, "0")}:${m24[2]}`;
@@ -155,7 +164,7 @@ function parseTimeOnly(s: string): string | null {
   return null;
 }
 
-function getFieldInsensitive(record: Record<string, unknown>, fieldName: string): unknown {
+function getFieldInsensitive(record: Record<string, unknown>, fieldName?: string): unknown {
   if (!fieldName) return undefined;
   if (fieldName in record) return record[fieldName];
   const target = fieldName.trim().toLowerCase();
@@ -165,35 +174,33 @@ function getFieldInsensitive(record: Record<string, unknown>, fieldName: string)
   return undefined;
 }
 
-export function normalizeIncomingRecord(params: {
+function buildEmployeeIdentifier(
+  record: Record<string, unknown>,
+  mapping: ZohoFieldMapping
+): string {
+  const first = String(getFieldInsensitive(record, mapping.employeeField) ?? "").trim();
+  const last = mapping.employeeLastNameField
+    ? String(getFieldInsensitive(record, mapping.employeeLastNameField) ?? "").trim()
+    : "";
+  if (first && last) return `${first} ${last}`;
+  return first || last;
+}
+
+/**
+ * Normalizes a single incoming record from Zoho Sheet, Zoho Forms, CSV, or Webhook into
+ * one or two RawPunch items (supports both separate IN/OUT rows AND combined Time In + Time Out columns).
+ */
+export function normalizeIncomingRecords(params: {
   record: Record<string, unknown>;
   mapping: ZohoFieldMapping;
   matchKey: ZohoMatchKey;
   employees: Employee[];
   source: PunchSource;
-}): RawPunch | null {
+}): RawPunch[] {
   const { record, mapping, matchKey, employees, source } = params;
 
-  const rawEmp = String(getFieldInsensitive(record, mapping.employeeField) ?? "").trim();
-  if (!rawEmp) return null;
-
-  const rawType = String(getFieldInsensitive(record, mapping.punchTypeField) ?? "")
-    .trim()
-    .toUpperCase();
-  const inSet = new Set(mapping.inValues.map((v) => v.trim().toUpperCase()));
-  const outSet = new Set(mapping.outValues.map((v) => v.trim().toUpperCase()));
-
-  let punchType: PunchType | null = null;
-  if (inSet.has(rawType) || rawType.includes("IN")) punchType = "IN";
-  else if (outSet.has(rawType) || rawType.includes("OUT")) punchType = "OUT";
-  if (!punchType) return null;
-
-  const dt = parseZohoDateTime({
-    timestamp: getFieldInsensitive(record, mapping.timestampField),
-    date: getFieldInsensitive(record, mapping.dateField),
-    time: getFieldInsensitive(record, mapping.timeField),
-  });
-  if (!dt) return null;
+  const rawEmp = buildEmployeeIdentifier(record, mapping);
+  if (!rawEmp) return [];
 
   const rawSite = String(getFieldInsensitive(record, mapping.siteModeField) ?? "")
     .trim()
@@ -205,43 +212,103 @@ export function normalizeIncomingRecord(params: {
       : "OFFICE";
 
   const remarks = String(getFieldInsensitive(record, mapping.remarksField) ?? "").trim() || null;
-
   const emp = matchEmployeeFromZoho(employees, rawEmp, matchKey);
 
-  // Deduplication key: Zoho record ID if present, otherwise deterministic hash
   const zohoId =
     getFieldInsensitive(record, "ID") ??
     getFieldInsensitive(record, "record_id") ??
-    getFieldInsensitive(record, "Submission_ID");
-  const externalId = zohoId
-    ? `zoho-${String(zohoId).trim()}`
-    : `hash-${crypto
-        .createHash("sha256")
-        .update(`${rawEmp}|${dt.punchDate}|${dt.punchTime}|${punchType}`)
-        .digest("hex")
-        .slice(0, 20)}`;
+    getFieldInsensitive(record, "Submission_ID") ??
+    getFieldInsensitive(record, "row_index");
 
-  return {
-    id: crypto.randomUUID(),
-    externalId,
-    employeeId: emp ? emp.id : null,
-    rawEmployeeIdentifier: rawEmp,
-    punchDate: dt.punchDate,
-    punchTime: dt.punchTime,
-    punchTimestamp: dt.punchTimestamp,
-    punchType,
-    siteMode,
-    source,
-    status: emp ? "OK" : "FLAGGED",
-    flagReason: emp ? null : `Unmatched employee identifier: ${rawEmp}`,
-    remarks,
-    rawPayload: record,
-    createdAt: new Date().toISOString(),
+  const makePunch = (
+    punchType: PunchType,
+    dt: { punchDate: string; punchTime: string; punchTimestamp: string },
+    suffix = ""
+  ): RawPunch => {
+    const externalId = zohoId
+      ? `zoho-${String(zohoId).trim()}${suffix}`
+      : `hash-${crypto
+          .createHash("sha256")
+          .update(`${rawEmp}|${dt.punchDate}|${dt.punchTime}|${punchType}`)
+          .digest("hex")
+          .slice(0, 20)}`;
+
+    return {
+      id: crypto.randomUUID(),
+      externalId,
+      employeeId: emp ? emp.id : null,
+      rawEmployeeIdentifier: rawEmp,
+      punchDate: dt.punchDate,
+      punchTime: dt.punchTime,
+      punchTimestamp: dt.punchTimestamp,
+      punchType,
+      siteMode,
+      source,
+      status: emp ? "OK" : "FLAGGED",
+      flagReason: emp ? null : `Unmatched employee identifier: ${rawEmp}`,
+      remarks,
+      rawPayload: record,
+      createdAt: new Date().toISOString(),
+    };
   };
+
+  // Mode A: Single-row sheet with separate Time In & Time Out columns configured
+  if (mapping.timeInField || mapping.timeOutField) {
+    const dateVal =
+      getFieldInsensitive(record, mapping.dateField) ??
+      getFieldInsensitive(record, mapping.timestampField);
+    const inVal = getFieldInsensitive(record, mapping.timeInField);
+    const outVal = getFieldInsensitive(record, mapping.timeOutField);
+    const out: RawPunch[] = [];
+
+    if (inVal && String(inVal).trim()) {
+      const dtIn = parseZohoDateTime({ timestamp: inVal, date: dateVal, time: inVal });
+      if (dtIn) out.push(makePunch("IN", dtIn, "-IN"));
+    }
+    if (outVal && String(outVal).trim()) {
+      const dtOut = parseZohoDateTime({ timestamp: outVal, date: dateVal, time: outVal });
+      if (dtOut) out.push(makePunch("OUT", dtOut, "-OUT"));
+    }
+    if (out.length > 0) return out;
+  }
+
+  // Mode B: Separate submission per punch (1 row IN, 1 row OUT)
+  const rawType = String(getFieldInsensitive(record, mapping.punchTypeField) ?? "")
+    .trim()
+    .toUpperCase();
+  const inSet = new Set(mapping.inValues.map((v) => v.trim().toUpperCase()));
+  const outSet = new Set(mapping.outValues.map((v) => v.trim().toUpperCase()));
+
+  let punchType: PunchType | null = null;
+  if (inSet.has(rawType) || rawType.includes("IN")) punchType = "IN";
+  else if (outSet.has(rawType) || rawType.includes("OUT")) punchType = "OUT";
+  if (!punchType) return [];
+
+  const dt = parseZohoDateTime({
+    timestamp: getFieldInsensitive(record, mapping.timestampField),
+    date: getFieldInsensitive(record, mapping.dateField),
+    time: getFieldInsensitive(record, mapping.timeField),
+  });
+  if (!dt) return [];
+
+  return [makePunch(punchType, dt)];
 }
 
 /**
- * Simple RFC-4180 compliant CSV parser (handles quoted commas and escaped quotes).
+ * Backward-compatible single-punch wrapper.
+ */
+export function normalizeIncomingRecord(params: {
+  record: Record<string, unknown>;
+  mapping: ZohoFieldMapping;
+  matchKey: ZohoMatchKey;
+  employees: Employee[];
+  source: PunchSource;
+}): RawPunch | null {
+  return normalizeIncomingRecords(params)[0] ?? null;
+}
+
+/**
+ * RFC-4180 compliant CSV parser.
  */
 export function parseCsvText(csvText: string): { headers: string[]; rows: Record<string, string>[] } {
   const lines: string[][] = [];
@@ -249,7 +316,7 @@ export function parseCsvText(csvText: string): { headers: string[]; rows: Record
   let cell = "";
   let inQuotes = false;
 
-  const text = csvText.replace(/^\uFEFF/, ""); // Strip UTF-8 BOM
+  const text = csvText.replace(/^\uFEFF/, "");
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     const next = text[i + 1];
@@ -298,14 +365,20 @@ export function parseCsvText(csvText: string): { headers: string[]; rows: Record
 }
 
 /**
- * Builds the Zoho OAuth 2.0 authorization URL.
+ * Builds Zoho OAuth 2.0 authorization URL for either Zoho Sheet API or Zoho Forms API.
  */
 export function buildZohoAuthUrl(zoho: ZohoIntegration, redirectUri: string, state: string): string {
   const dc = zoho.dc || "com";
+  const provider = zoho.provider || "ZOHO_SHEET";
+  const scope =
+    provider === "ZOHO_SHEET"
+      ? "ZohoSheet.dataAPI.READ"
+      : "ZohoForms.forms.READ,ZohoForms.records.READ";
+
   const params = new URLSearchParams({
     response_type: "code",
     client_id: zoho.clientId,
-    scope: "ZohoForms.forms.READ,ZohoForms.records.READ",
+    scope,
     redirect_uri: redirectUri,
     access_type: "offline",
     prompt: "consent",
@@ -378,20 +451,111 @@ export async function refreshZohoAccessToken(zoho: ZohoIntegration): Promise<{
 }
 
 /**
+ * Extracts a Zoho Sheet Resource ID whether the user pastes the raw ID or the full Zoho Sheet URL.
+ */
+export function extractSheetResourceId(input?: string): string {
+  const raw = String(input || "").trim();
+  if (!raw) return "";
+  const m = raw.match(/\/sheet\/open\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  const m2 = raw.match(/\/api\/v2\/([a-zA-Z0-9_-]+)/);
+  if (m2) return m2[1];
+  return raw;
+}
+
+/**
+ * Lists worksheet tab names in a Zoho Sheet workbook via Zoho Sheet Data API v2.
+ */
+export async function fetchZohoSheetWorksheets(params: {
+  zoho: ZohoIntegration;
+  accessToken: string;
+}): Promise<{ worksheet_name: string; worksheet_id: string }[]> {
+  const { zoho, accessToken } = params;
+  const dc = zoho.dc || "com";
+  const resourceId = extractSheetResourceId(zoho.sheetResourceId);
+  if (!resourceId) {
+    throw new Error("Zoho Sheet Resource ID (or Sheet URL) is required.");
+  }
+
+  const url = `https://sheet.zoho.${dc}/api/v2/${encodeURIComponent(resourceId)}`;
+  const body = new URLSearchParams({ method: "worksheet.list" });
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Zoho-oauthtoken ${accessToken}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body,
+  });
+  const json = (await res.json()) as {
+    status?: string;
+    error_message?: string;
+    worksheet_names?: { worksheet_name: string; worksheet_id: string }[];
+  };
+  if (!res.ok || json.status === "failure") {
+    throw new Error(`Zoho Sheet API error: ${json.error_message || res.statusText}`);
+  }
+  return Array.isArray(json.worksheet_names) ? json.worksheet_names : [];
+}
+
+/**
+ * Fetches attendance rows from a Zoho Sheet worksheet via Zoho Sheet Data API v2.
+ */
+export async function fetchZohoSheetRecords(params: {
+  zoho: ZohoIntegration;
+  accessToken: string;
+}): Promise<Record<string, unknown>[]> {
+  const { zoho, accessToken } = params;
+  const dc = zoho.dc || "com";
+  const resourceId = extractSheetResourceId(zoho.sheetResourceId);
+  if (!resourceId) {
+    throw new Error("Zoho Sheet Resource ID (or Sheet URL) is required.");
+  }
+
+  let worksheetName = (zoho.worksheetName || "").trim();
+  if (!worksheetName) {
+    const sheets = await fetchZohoSheetWorksheets({ zoho, accessToken });
+    worksheetName = sheets[0]?.worksheet_name || "Sheet1";
+  }
+
+  const url = `https://sheet.zoho.${dc}/api/v2/${encodeURIComponent(resourceId)}`;
+  const body = new URLSearchParams({
+    method: "worksheet.records.fetch",
+    worksheet_name: worksheetName,
+    header_row: "1",
+    is_case_sensitive: "false",
+  });
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Zoho-oauthtoken ${accessToken}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body,
+  });
+  const json = (await res.json()) as {
+    status?: string;
+    error_message?: string;
+    records?: Record<string, unknown>[];
+  };
+  if (!res.ok || json.status === "failure") {
+    throw new Error(`Zoho Sheet API error (${res.status}): ${json.error_message || JSON.stringify(json).slice(0, 250)}`);
+  }
+  return Array.isArray(json.records) ? json.records : [];
+}
+
+/**
  * Fetches attendance records from Zoho Forms API using OAuth bearer token.
- * Supports pagination via from/limit parameters.
  */
 export async function fetchZohoFormsRecords(params: {
   zoho: ZohoIntegration;
   accessToken: string;
-  fromDate?: string;
-  toDate?: string;
 }): Promise<Record<string, unknown>[]> {
   const { zoho, accessToken } = params;
   const dc = zoho.dc || "com";
   const allRecords: Record<string, unknown>[] = [];
 
-  // Zoho Forms API endpoint for report/form records
   const baseUrl = `https://forms.zoho.${dc}/api/v1/${encodeURIComponent(
     zoho.orgName
   )}/forms/${encodeURIComponent(zoho.formLinkName)}/records`;
@@ -417,8 +581,15 @@ export async function fetchZohoFormsRecords(params: {
       const txt = await res.text();
       throw new Error(`Zoho Forms API error (${res.status}): ${txt.slice(0, 300)}`);
     }
-    const json = (await res.json()) as { data?: Record<string, unknown>[]; records?: Record<string, unknown>[] };
-    const batch = Array.isArray(json.data) ? json.data : Array.isArray(json.records) ? json.records : [];
+    const json = (await res.json()) as {
+      data?: Record<string, unknown>[];
+      records?: Record<string, unknown>[];
+    };
+    const batch = Array.isArray(json.data)
+      ? json.data
+      : Array.isArray(json.records)
+      ? json.records
+      : [];
     allRecords.push(...batch);
     if (batch.length < limit) break;
     from += limit;
