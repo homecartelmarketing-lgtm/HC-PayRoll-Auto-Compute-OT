@@ -196,6 +196,57 @@ describe("Zoho Field Mapper, CSV Parser & ExcelJS Exporter", () => {
     expect(combined[0].punchTime).toBe("08:00");
     expect(combined[1].punchType).toBe("OUT");
     expect(combined[1].punchTime).toBe("19:00");
+
+    // HomeCartel real AttendanceForm record without Punch_Type column (infers IN/OUT from Time + SingleLine)
+    const hcIn = normalizeIncomingRecords({
+      record: {
+        id: "1452249000003564010",
+        Date: "2026-12-11",
+        Time: "07:31",
+        Name: "Test Installer",
+        SingleLine: "Banawe, montgomery",
+      },
+      mapping: {
+        ...base.zoho.fieldMapping,
+        employeeField: "Name",
+        punchTypeField: "",
+        dateField: "Date",
+        timeField: "Time",
+        siteModeField: "SingleLine",
+        remarksField: "SingleLine",
+      },
+      matchKey: "FULL_NAME",
+      employees,
+      source: "ZOHO_API",
+    });
+    expect(hcIn).toHaveLength(1);
+    expect(hcIn[0].punchType).toBe("IN");
+    expect(hcIn[0].siteMode).toBe("OUT_SA_SITE");
+
+    const hcOut = normalizeIncomingRecords({
+      record: {
+        id: "1452249000003583004",
+        Date: "2026-12-15",
+        Time: "18:34",
+        Name: "Test Installer",
+        SingleLine: "Banawe, Pasig, QC install",
+      },
+      mapping: {
+        ...base.zoho.fieldMapping,
+        employeeField: "Name",
+        punchTypeField: "",
+        dateField: "Date",
+        timeField: "Time",
+        siteModeField: "SingleLine",
+        remarksField: "SingleLine",
+      },
+      matchKey: "FULL_NAME",
+      employees,
+      source: "ZOHO_API",
+    });
+    expect(hcOut).toHaveLength(1);
+    expect(hcOut[0].punchType).toBe("OUT");
+    expect(hcOut[0].siteMode).toBe("OUT_SA_SITE");
   });
 
   it("generates a valid multi-tab Excel (.xlsx) workbook for cutoff 1-15", async () => {

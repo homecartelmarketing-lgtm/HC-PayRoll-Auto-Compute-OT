@@ -43,6 +43,9 @@ export async function PATCH(req: NextRequest) {
       worksheetName?: string;
       clientId?: string;
       clientSecret?: string;
+      refreshToken?: string;
+      accessToken?: string;
+      accessTokenExpiresAt?: string | null;
       webhookSecret?: string;
       matchKey?: ZohoMatchKey;
       fieldMapping?: Partial<ZohoFieldMapping>;
@@ -63,6 +66,15 @@ export async function PATCH(req: NextRequest) {
     if (body.clientId !== undefined) db.zoho.clientId = body.clientId.trim();
     if (body.clientSecret !== undefined && body.clientSecret !== "••••••••") {
       db.zoho.clientSecret = body.clientSecret.trim();
+    }
+    if (body.refreshToken !== undefined && body.refreshToken !== "CONNECTED" && body.refreshToken.trim()) {
+      db.zoho.refreshToken = body.refreshToken.trim();
+    }
+    if (body.accessToken !== undefined && body.accessToken !== "ACTIVE" && body.accessToken.trim()) {
+      db.zoho.accessToken = body.accessToken.trim();
+    }
+    if (body.accessTokenExpiresAt !== undefined) {
+      db.zoho.accessTokenExpiresAt = body.accessTokenExpiresAt;
     }
     if (body.webhookSecret !== undefined) db.zoho.webhookSecret = body.webhookSecret.trim();
     if (body.matchKey !== undefined) db.zoho.matchKey = body.matchKey;

@@ -273,17 +273,7 @@ export function normalizeIncomingRecords(params: {
   }
 
   // Mode B: Separate submission per punch (1 row IN, 1 row OUT)
-  const rawType = String(getFieldInsensitive(record, mapping.punchTypeField) ?? "")
-    .trim()
-    .toUpperCase();
-  const inSet = new Set(mapping.inValues.map((v) => v.trim().toUpperCase()));
-  const outSet = new Set(mapping.outValues.map((v) => v.trim().toUpperCase()));
-
-  let punchType: PunchType | null = null;
-  if (inSet.has(rawType) || rawType.includes("IN")) punchType = "IN";
-  else if (outSet.has(rawType) || rawType.includes("OUT")) punchType = "OUT";
-  if (!punchType) return [];
-
+  // Supports explicit Punch_Type OR smart inference from remarks/time when form has no Punch_Type column (e.g. HomeCartel AttendanceForm)
   const dt = parseZohoDateTime({
     timestamp: getFieldInsensitive(record, mapping.timestampField),
     date: getFieldInsensitive(record, mapping.dateField),
@@ -291,7 +281,50 @@ export function normalizeIncomingRecords(params: {
   });
   if (!dt) return [];
 
-  return [makePunch(punchType, dt)];
+  const rawType = String(getFieldInsensitive(record, mapping.punchTypeField) ?? "")
+    .trim()
+    .toUpperCase();
+  const inSet = new Set(mapping.inValues.map((v) => v.trim().toUpperCase()));
+  const outSet = new Set(mapping.outValues.map((v) => v.trim().toUpperCase()));
+
+  let punchType: PunchType | null = null;
+  if (rawType) {
+    if (inSet.has(rawType) || rawType.includes("IN")) punchType = "IN";
+    else if (outSet.has(rawType) || rawType.includes("OUT")) punchType = "OUT";
+  }
+
+  if (!punchType) {
+    // Check site/remarks text for explicit "time in" / "time out" hints
+    const hintText = `${rawSite} ${remarks || ""}`.toLowerCase();
+    if (/\btime\s*out\b/.test(hintText)) {
+      punchType = "OUT";
+    } else if (/\btime\s*in\b/.test(hintText)) {
+      punchType = "IN";
+    } else {
+      // Infer from Manila clock hour: 05:00-12:59 -> IN, 13:00-23:59 or 00:00-04:59 (late night) -> OUT
+      const hour = Number(dt.punchTime.slice(0, 2));
+      punchType = hour >= 5 && hour < 13 ? "IN" : "OUT";
+    }
+  }
+
+  // Refine siteMode for HomeCartel AttendanceForm Work Location (SingleLine):
+  // Non-empty field locations that aren't purely "office"/"warehouse"/"time in"/"time out" count as OUT_SA_SITE
+  const finalSiteMode: SiteMode = (() => {
+    if (siteMode === "OUT_SA_SITE") return "OUT_SA_SITE";
+    if (!rawSite) return "OFFICE";
+    const lowerLoc = rawSite.toLowerCase();
+    if (/\b(office|hq|head\s*office|warehouse)\b/.test(lowerLoc) && !/,/.test(lowerLoc)) {
+      return "OFFICE";
+    }
+    if (/^(time\s*in|time\s*out|in|out)$/.test(lowerLoc)) {
+      return "OFFICE";
+    }
+    return "OUT_SA_SITE";
+  })();
+
+  const punch = makePunch(punchType, dt);
+  punch.siteMode = finalSiteMode;
+  return [punch];
 }
 
 /**
@@ -550,9 +583,11 @@ function flattenZohoRecord(raw: Record<string, unknown>): Record<string, unknown
   for (const [k, v] of Object.entries(raw)) {
     if (v && typeof v === "object" && !Array.isArray(v)) {
       const obj = v as Record<string, unknown>;
-      // Zoho Name fields often come as { first_name, last_name } or { display_value }
+      // Zoho Name fields come as { Name_First, Name_Last }, { first_name, last_name }, or { display_value }
       if ("display_value" in obj) {
         flat[k] = obj.display_value;
+      } else if ("Name_First" in obj || "Name_Last" in obj) {
+        flat[k] = [obj.Name_First, obj.Name_Last].filter(Boolean).join(" ").trim();
       } else if ("first_name" in obj || "last_name" in obj) {
         flat[k] = [obj.first_name, obj.last_name].filter(Boolean).join(" ").trim();
       } else {
@@ -561,6 +596,8 @@ function flattenZohoRecord(raw: Record<string, unknown>): Record<string, unknown
       for (const [subK, subV] of Object.entries(obj)) {
         flat[`${k}.${subK}`] = subV;
       }
+    } else if (Array.isArray(v)) {
+      flat[k] = v.length > 0 ? `${v.length} file(s)` : "";
     } else {
       flat[k] = v;
     }
@@ -570,13 +607,15 @@ function flattenZohoRecord(raw: Record<string, unknown>): Record<string, unknown
 
 /**
  * Fetches attendance records from Zoho Forms REST API v1 (https://www.zohoapis.{dc}/forms/v1).
- * Automatically resolves formLinkName / reportLinkName to numeric IDs when needed.
+ * Matches exact Zoho Forms v1 envelope: { code: "SUCCESS", data: { forms/records: [...], info: { has_more } } }.
  */
 export async function fetchZohoFormsRecords(params: {
   zoho: ZohoIntegration;
   accessToken: string;
+  maxPages?: number;
 }): Promise<Record<string, unknown>[]> {
   const { zoho, accessToken } = params;
+  const maxPages = params.maxPages ?? 15;
   const dc = zoho.dc || "com";
   const apiRoot = `https://www.zohoapis.${dc}/forms/v1`;
   const headers = {
@@ -585,72 +624,50 @@ export async function fetchZohoFormsRecords(params: {
   };
 
   let formId = (zoho.formLinkName || "").trim();
-  let reportId = (zoho.reportLinkName || "").trim();
 
-  // Discover actual formId & reportId from /forms when link names are provided
+  // Discover numeric form ID from /forms when link/api_name is provided
   if (!/^\d+$/.test(formId)) {
-    const formsRes = await fetch(`${apiRoot}/forms`, { headers });
+    const formsRes = await fetch(`${apiRoot}/forms?limit=100&page=1`, { headers });
     if (formsRes.ok) {
       const formsJson = (await formsRes.json()) as {
-        data?: Record<string, unknown>[];
+        data?: { forms?: Record<string, unknown>[] } | Record<string, unknown>[];
         forms?: Record<string, unknown>[];
       };
       const formsList = Array.isArray(formsJson.data)
         ? formsJson.data
+        : formsJson.data && Array.isArray(formsJson.data.forms)
+        ? formsJson.data.forms
         : Array.isArray(formsJson.forms)
         ? formsJson.forms
         : [];
       const targetNorm = formId.toLowerCase();
       const matched =
         formsList.find((f) => {
-          const ln = String(f.link_name ?? f.form_link_name ?? "").toLowerCase();
-          const title = String(f.title ?? f.name ?? f.display_name ?? "").toLowerCase();
-          return ln === targetNorm || title === targetNorm || ln.includes(targetNorm) || title.includes("attendance");
+          const apiName = String(f.api_name ?? f.link_name ?? "").toLowerCase();
+          const title = String(f.display_name ?? f.title ?? f.name ?? "").toLowerCase();
+          return (
+            apiName === targetNorm ||
+            title === targetNorm ||
+            apiName.includes(targetNorm) ||
+            title.includes("attendance")
+          );
         }) ?? formsList[0];
-      if (matched) {
-        formId = String(matched.id ?? matched.form_id ?? matched.link_name ?? formId);
-      }
-    }
-  }
-
-  // Try to discover reportId if reportLinkName is set and not numeric
-  if (reportId && !/^\d+$/.test(reportId)) {
-    const repRes = await fetch(`${apiRoot}/forms/${encodeURIComponent(formId)}/reports`, { headers });
-    if (repRes.ok) {
-      const repJson = (await repRes.json()) as {
-        data?: Record<string, unknown>[];
-        reports?: Record<string, unknown>[];
-      };
-      const repList = Array.isArray(repJson.data)
-        ? repJson.data
-        : Array.isArray(repJson.reports)
-        ? repJson.reports
-        : [];
-      const targetNorm = reportId.toLowerCase();
-      const matchedRep =
-        repList.find((r) => {
-          const ln = String(r.link_name ?? r.report_link_name ?? "").toLowerCase();
-          const name = String(r.name ?? r.display_name ?? "").toLowerCase();
-          return ln === targetNorm || name === targetNorm || ln.includes("attendance");
-        }) ?? repList[0];
-      if (matchedRep) {
-        reportId = String(matchedRep.id ?? matchedRep.report_id ?? reportId);
+      if (matched?.id) {
+        formId = String(matched.id);
       }
     }
   }
 
   const allRecords: Record<string, unknown>[] = [];
-  const endpoint = reportId
-    ? `${apiRoot}/forms/${encodeURIComponent(formId)}/reports/${encodeURIComponent(reportId)}/records`
-    : `${apiRoot}/forms/${encodeURIComponent(formId)}/records`;
+  const endpoint = `${apiRoot}/forms/${encodeURIComponent(formId)}/records`;
+  const limit = 100;
 
-  let page = 1;
-  const perPage = 200;
-
-  for (let i = 0; i < 20; i++) {
+  for (let page = 1; page <= maxPages; page++) {
     const qs = new URLSearchParams({
+      limit: String(limit),
       page: String(page),
-      per_page: String(perPage),
+      sort_by: "ADDED_TIME",
+      sort_order: "desc",
     });
     const res = await fetch(`${endpoint}?${qs.toString()}`, { headers });
     if (!res.ok) {
@@ -658,17 +675,21 @@ export async function fetchZohoFormsRecords(params: {
       throw new Error(`Zoho Forms API error (${res.status}) at ${endpoint}: ${txt.slice(0, 300)}`);
     }
     const json = (await res.json()) as {
-      data?: Record<string, unknown>[];
+      data?: { records?: Record<string, unknown>[]; info?: { has_more?: boolean } } | Record<string, unknown>[];
       records?: Record<string, unknown>[];
     };
     const batch = Array.isArray(json.data)
       ? json.data
+      : json.data && Array.isArray(json.data.records)
+      ? json.data.records
       : Array.isArray(json.records)
       ? json.records
       : [];
+    const hasMore =
+      !Array.isArray(json.data) && json.data?.info ? Boolean(json.data.info.has_more) : batch.length >= limit;
+
     allRecords.push(...batch.map(flattenZohoRecord));
-    if (batch.length < perPage) break;
-    page += 1;
+    if (!hasMore || batch.length === 0) break;
   }
 
   return allRecords;

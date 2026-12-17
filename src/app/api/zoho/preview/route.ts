@@ -21,7 +21,7 @@ export async function GET() {
       worksheets = await fetchZohoSheetWorksheets({ zoho: db.zoho, accessToken });
       records = await fetchZohoSheetRecords({ zoho: db.zoho, accessToken });
     } else {
-      records = await fetchZohoFormsRecords({ zoho: db.zoho, accessToken });
+      records = await fetchZohoFormsRecords({ zoho: db.zoho, accessToken, maxPages: 1 });
     }
 
     const headers = records.length > 0 ? Object.keys(records[0]).filter((k) => k !== "row_index") : [];

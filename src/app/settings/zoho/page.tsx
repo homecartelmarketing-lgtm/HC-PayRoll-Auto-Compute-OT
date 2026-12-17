@@ -151,6 +151,27 @@ export default function ZohoSettingsPage() {
     await load();
   }
 
+  async function importEmployeesFromZoho() {
+    setBusy("impEmp");
+    setMsg(null);
+    const res = await fetch("/api/zoho/import-employees", { method: "POST" });
+    const d = (await res.json()) as {
+      error?: string;
+      createdCount?: number;
+      linkedPunches?: number;
+    };
+    setBusy("");
+    if (!res.ok) {
+      setMsg({ type: "err", text: d.error || "Failed to import employees" });
+    } else {
+      setMsg({
+        type: "ok",
+        text: `Auto-imported ${d.createdCount ?? 0} employees from Zoho records and linked ${d.linkedPunches ?? 0} punches. Update their exact rates in Employees & Shifts.`,
+      });
+    }
+    await load();
+  }
+
   async function importCsv() {
     if (!csvText.trim()) return;
     setBusy("csv");
@@ -249,6 +270,13 @@ export default function ZohoSettingsPage() {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busy === "sync" ? "animate-spin" : ""}`} />
             Run API Sync
+          </button>
+          <button
+            onClick={importEmployeesFromZoho}
+            disabled={busy !== ""}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 cursor-pointer"
+          >
+            Auto-Add Employees from Zoho
           </button>
         </div>
       </div>
