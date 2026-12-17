@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { InteractiveWalkthrough } from "@/components/InteractiveWalkthrough";
 import {
   AlertTriangle,
   ArrowRight,
@@ -88,6 +89,9 @@ export default function GuidePage() {
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
+
+      {/* Animated Interactive Walkthrough Player */}
+      <InteractiveWalkthrough />
 
       {/* Big Picture Visual Flow */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 mb-6">
