@@ -25,22 +25,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<SessionInfo | null>(null);
   const [storageMode, setStorageMode] = useState<string>("local-json");
+  const [autoSync, setAutoSync] = useState<{ active: boolean; intervalMinutes: number } | null>(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     let active = true;
     fetch("/api/auth/me")
       .then((r) => r.json())
-      .then((d: { user: SessionInfo | null; storageMode?: string }) => {
-        if (!active) return;
-        if (!d.user) {
-          router.replace("/login");
-          return;
+      .then(
+        (d: {
+          user: SessionInfo | null;
+          storageMode?: string;
+          autoSync?: { active: boolean; intervalMinutes: number };
+        }) => {
+          if (!active) return;
+          if (!d.user) {
+            router.replace("/login");
+            return;
+          }
+          setUser(d.user);
+          setStorageMode(d.storageMode || "local-json");
+          setAutoSync(d.autoSync || null);
+          setChecking(false);
         }
-        setUser(d.user);
-        setStorageMode(d.storageMode || "local-json");
-        setChecking(false);
-      })
+      )
       .catch(() => {
         if (active) router.replace("/login");
       });
@@ -107,7 +115,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800 space-y-3">
+        <div className="p-4 border-t border-slate-800 space-y-2.5">
           <div className="flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/90 px-2.5 py-1.5 rounded-md border border-slate-800">
             <Database className="w-3.5 h-3.5 text-teal-400 shrink-0" />
             <span>
@@ -117,6 +125,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </strong>
             </span>
           </div>
+          {autoSync && (
+            <div className="flex items-center justify-between text-[11px] text-slate-400 bg-slate-900/90 px-2.5 py-1.5 rounded-md border border-slate-800">
+              <span>Zoho Auto-Sync</span>
+              <strong className={autoSync.active ? "text-emerald-400" : "text-slate-400"}>
+                {autoSync.active ? `Every ${autoSync.intervalMinutes}m` : "Manual"}
+              </strong>
+            </div>
+          )}
 
           {user && (
             <div className="flex items-center justify-between gap-2">

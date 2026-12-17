@@ -237,8 +237,9 @@ export default function GuidePage() {
           </div>
           <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1.5 leading-relaxed">
             <li>
-              Sa <strong>Cutoffs &amp; Payroll</strong> dashboard, i-click ang green button na{" "}
-              <strong>Sync Zoho Now</strong> sa kanang itaas.
+              <strong>Automatic every 15 minutes</strong> na humihila ng bagong attendance records ang server mula sa
+              Zoho <code>AttendanceForm</code> — pero pwede mo ring i-click ang green button na{" "}
+              <strong>Sync Zoho Now</strong> sa kanang itaas anumang oras para sa instant refresh.
             </li>
             <li>
               Hihilahin nito ang pinakabagong records mula sa Zoho <code>AttendanceForm</code> — hindi nagdo-doble ang
