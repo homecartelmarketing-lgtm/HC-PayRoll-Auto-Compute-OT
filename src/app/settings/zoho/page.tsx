@@ -486,7 +486,7 @@ export default function ZohoSettingsPage() {
           <div className="pt-2 space-y-1.5 text-[11px] bg-slate-50 p-3 rounded-lg border border-slate-200 font-mono">
             <div>
               <span className="text-slate-500">OAuth Scope:</span>{" "}
-              {isSheet ? "ZohoSheet.dataAPI.READ" : "ZohoForms.forms.READ,ZohoForms.records.READ"}
+              {isSheet ? "ZohoSheet.dataAPI.READ" : "ZohoForms.api.forms.READ,ZohoForms.api.records.READ"}
             </div>
             <div>
               <span className="text-slate-500">Redirect URI:</span> {data.redirectUri}

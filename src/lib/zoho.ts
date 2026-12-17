@@ -373,7 +373,7 @@ export function buildZohoAuthUrl(zoho: ZohoIntegration, redirectUri: string, sta
   const scope =
     provider === "ZOHO_SHEET"
       ? "ZohoSheet.dataAPI.READ"
-      : "ZohoForms.forms.READ,ZohoForms.records.READ";
+      : "ZohoForms.api.forms.READ,ZohoForms.api.records.READ";
 
   const params = new URLSearchParams({
     response_type: "code",
@@ -545,8 +545,32 @@ export async function fetchZohoSheetRecords(params: {
   return Array.isArray(json.records) ? json.records : [];
 }
 
+function flattenZohoRecord(raw: Record<string, unknown>): Record<string, unknown> {
+  const flat: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const obj = v as Record<string, unknown>;
+      // Zoho Name fields often come as { first_name, last_name } or { display_value }
+      if ("display_value" in obj) {
+        flat[k] = obj.display_value;
+      } else if ("first_name" in obj || "last_name" in obj) {
+        flat[k] = [obj.first_name, obj.last_name].filter(Boolean).join(" ").trim();
+      } else {
+        flat[k] = JSON.stringify(obj);
+      }
+      for (const [subK, subV] of Object.entries(obj)) {
+        flat[`${k}.${subK}`] = subV;
+      }
+    } else {
+      flat[k] = v;
+    }
+  }
+  return flat;
+}
+
 /**
- * Fetches attendance records from Zoho Forms API using OAuth bearer token.
+ * Fetches attendance records from Zoho Forms REST API v1 (https://www.zohoapis.{dc}/forms/v1).
+ * Automatically resolves formLinkName / reportLinkName to numeric IDs when needed.
  */
 export async function fetchZohoFormsRecords(params: {
   zoho: ZohoIntegration;
@@ -554,32 +578,84 @@ export async function fetchZohoFormsRecords(params: {
 }): Promise<Record<string, unknown>[]> {
   const { zoho, accessToken } = params;
   const dc = zoho.dc || "com";
-  const allRecords: Record<string, unknown>[] = [];
+  const apiRoot = `https://www.zohoapis.${dc}/forms/v1`;
+  const headers = {
+    Authorization: `Zoho-oauthtoken ${accessToken}`,
+    Accept: "application/json",
+  };
 
-  const baseUrl = `https://forms.zoho.${dc}/api/v1/${encodeURIComponent(
-    zoho.orgName
-  )}/forms/${encodeURIComponent(zoho.formLinkName)}/records`;
+  let formId = (zoho.formLinkName || "").trim();
+  let reportId = (zoho.reportLinkName || "").trim();
 
-  let from = 1;
-  const limit = 200;
-
-  for (let page = 0; page < 25; page++) {
-    const qs = new URLSearchParams({
-      from: String(from),
-      limit: String(limit),
-    });
-    if (zoho.reportLinkName) {
-      qs.set("reportLinkName", zoho.reportLinkName);
+  // Discover actual formId & reportId from /forms when link names are provided
+  if (!/^\d+$/.test(formId)) {
+    const formsRes = await fetch(`${apiRoot}/forms`, { headers });
+    if (formsRes.ok) {
+      const formsJson = (await formsRes.json()) as {
+        data?: Record<string, unknown>[];
+        forms?: Record<string, unknown>[];
+      };
+      const formsList = Array.isArray(formsJson.data)
+        ? formsJson.data
+        : Array.isArray(formsJson.forms)
+        ? formsJson.forms
+        : [];
+      const targetNorm = formId.toLowerCase();
+      const matched =
+        formsList.find((f) => {
+          const ln = String(f.link_name ?? f.form_link_name ?? "").toLowerCase();
+          const title = String(f.title ?? f.name ?? f.display_name ?? "").toLowerCase();
+          return ln === targetNorm || title === targetNorm || ln.includes(targetNorm) || title.includes("attendance");
+        }) ?? formsList[0];
+      if (matched) {
+        formId = String(matched.id ?? matched.form_id ?? matched.link_name ?? formId);
+      }
     }
-    const res = await fetch(`${baseUrl}?${qs.toString()}`, {
-      headers: {
-        Authorization: `Zoho-oauthtoken ${accessToken}`,
-        Accept: "application/json",
-      },
+  }
+
+  // Try to discover reportId if reportLinkName is set and not numeric
+  if (reportId && !/^\d+$/.test(reportId)) {
+    const repRes = await fetch(`${apiRoot}/forms/${encodeURIComponent(formId)}/reports`, { headers });
+    if (repRes.ok) {
+      const repJson = (await repRes.json()) as {
+        data?: Record<string, unknown>[];
+        reports?: Record<string, unknown>[];
+      };
+      const repList = Array.isArray(repJson.data)
+        ? repJson.data
+        : Array.isArray(repJson.reports)
+        ? repJson.reports
+        : [];
+      const targetNorm = reportId.toLowerCase();
+      const matchedRep =
+        repList.find((r) => {
+          const ln = String(r.link_name ?? r.report_link_name ?? "").toLowerCase();
+          const name = String(r.name ?? r.display_name ?? "").toLowerCase();
+          return ln === targetNorm || name === targetNorm || ln.includes("attendance");
+        }) ?? repList[0];
+      if (matchedRep) {
+        reportId = String(matchedRep.id ?? matchedRep.report_id ?? reportId);
+      }
+    }
+  }
+
+  const allRecords: Record<string, unknown>[] = [];
+  const endpoint = reportId
+    ? `${apiRoot}/forms/${encodeURIComponent(formId)}/reports/${encodeURIComponent(reportId)}/records`
+    : `${apiRoot}/forms/${encodeURIComponent(formId)}/records`;
+
+  let page = 1;
+  const perPage = 200;
+
+  for (let i = 0; i < 20; i++) {
+    const qs = new URLSearchParams({
+      page: String(page),
+      per_page: String(perPage),
     });
+    const res = await fetch(`${endpoint}?${qs.toString()}`, { headers });
     if (!res.ok) {
       const txt = await res.text();
-      throw new Error(`Zoho Forms API error (${res.status}): ${txt.slice(0, 300)}`);
+      throw new Error(`Zoho Forms API error (${res.status}) at ${endpoint}: ${txt.slice(0, 300)}`);
     }
     const json = (await res.json()) as {
       data?: Record<string, unknown>[];
@@ -590,9 +666,9 @@ export async function fetchZohoFormsRecords(params: {
       : Array.isArray(json.records)
       ? json.records
       : [];
-    allRecords.push(...batch);
-    if (batch.length < limit) break;
-    from += limit;
+    allRecords.push(...batch.map(flattenZohoRecord));
+    if (batch.length < perPage) break;
+    page += 1;
   }
 
   return allRecords;
