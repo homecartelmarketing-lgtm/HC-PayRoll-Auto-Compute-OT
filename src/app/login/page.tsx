@@ -6,8 +6,8 @@ import { Lock, ArrowRight } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@homecartel.ph");
-  const [password, setPassword] = useState("Admin123!");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +19,7 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -49,28 +49,42 @@ export default function LoginPage() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1.5">
+            <label
+              htmlFor="login-email"
+              className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1.5"
+            >
               Work Email
             </label>
             <input
+              id="login-email"
+              name="email"
               type="email"
               required
+              autoComplete="username"
+              spellCheck={false}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
-              placeholder="admin@homecartel.ph"
+              placeholder="name@homecartel.ph"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1.5">
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1.5"
+            >
               Password
             </label>
             <input
+              id="login-password"
+              name="password"
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
               className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
@@ -92,11 +106,9 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-          <div className="font-semibold text-slate-700">Default Seeded Accounts:</div>
-          <div className="font-mono text-[11px]">Admin: admin@homecartel.ph / Admin123!</div>
-          <div className="font-mono text-[11px]">HR Reviewer: hr@homecartel.ph / HrReview123!</div>
-        </div>
+        <p className="mt-6 pt-5 border-t border-slate-100 text-[11px] text-slate-500 text-center">
+          Authorized HomeCartel HR &amp; Admin personnel only. Need access? Contact your System Admin.
+        </p>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CloudCog,
   LogOut,
+  ShieldCheck,
   SlidersHorizontal,
   Users,
   Database,
@@ -75,6 +76,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/employees", label: "Employees & Shifts", icon: Users, match: (p: string) => p.startsWith("/employees") },
     { href: "/settings/rates", label: "44-Code Rates & Holidays", icon: SlidersHorizontal, match: (p: string) => p.startsWith("/settings/rates") },
     { href: "/settings/zoho", label: "Zoho Sync & CSV", icon: CloudCog, match: (p: string) => p.startsWith("/settings/zoho") },
+    { href: "/settings/users", label: "Users & Security", icon: ShieldCheck, match: (p: string) => p.startsWith("/settings/users") },
     { href: "/guide", label: "How to Use (Tutorial)", icon: BookOpen, match: (p: string) => p.startsWith("/guide") },
   ];
 
