@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BookOpen,
   CalendarClock,
   CloudCog,
   LogOut,
@@ -66,6 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/employees", label: "Employees & Shifts", icon: Users, match: (p: string) => p.startsWith("/employees") },
     { href: "/settings/rates", label: "44-Code Rates & Holidays", icon: SlidersHorizontal, match: (p: string) => p.startsWith("/settings/rates") },
     { href: "/settings/zoho", label: "Zoho Sync & CSV", icon: CloudCog, match: (p: string) => p.startsWith("/settings/zoho") },
+    { href: "/guide", label: "How to Use (Tutorial)", icon: BookOpen, match: (p: string) => p.startsWith("/guide") },
   ];
 
   return (

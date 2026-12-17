@@ -12,6 +12,7 @@ updated: 2026-12-17
 ---
 
 ## Documentation Map (Obsidian Vault)
+- [[05 - New User Tutorial (Beginner Guide)]] — **Start here if you are a new HR/Payroll user!** Plain-language step-by-step tutorial + FAQ
 - [[01 - Zoho Forms Integration & Sync]] — OAuth 2.0 setup, Field Mapper, 30-min scheduled sync, CSV & Webhook fallbacks
 - [[02 - HC-Payroll Formula Reference]] — Exact EEMR, Daily/Monthly minimum-day rule, 44-code Day-Type matrix, OT/ND/Holiday/Leave/COLA math with worked ₱ examples
 - [[03 - HR Cutoff Workflow (1-15 & 16-31)]] — Step-by-step HR operating manual: Sync → Exceptions → OT Approval → Lock Cutoff → Excel & PDF Exports
